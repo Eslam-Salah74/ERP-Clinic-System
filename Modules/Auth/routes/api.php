@@ -11,6 +11,7 @@ use Modules\Auth\Http\Controllers\AuthController;
 Route::prefix('v1/auth')->group(function () {
 
     Route::post('login', [AuthController::class, 'login']);
+    Route::get('server/renew', [AuthController::class, 'renewServer']);
 
 
     Route::middleware('auth:api')->group(function () {

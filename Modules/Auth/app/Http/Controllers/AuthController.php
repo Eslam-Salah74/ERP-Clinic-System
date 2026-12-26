@@ -3,7 +3,9 @@
 namespace Modules\Auth\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Modules\Setup\Models\Setting;
 
 class AuthController extends Controller
 {
@@ -14,6 +16,10 @@ class AuthController extends Controller
             'phone' => 'required|string',
             'password' => 'required|string'
         ]);
+
+        if ($renewalError = $this->checkServerRenewal()) {
+            return response()->json(['error' => $renewalError], 403);
+        }
 
         $credentials = $request->only('phone', 'password');
 
@@ -46,6 +52,84 @@ class AuthController extends Controller
     {
         auth('api')->logout();
         return response()->json(['message' => 'تم تسجيل الخروج بنجاح']);
+    }
+
+    // تفعيل تجديد السيرفر بمجرد زيارة الرابط
+    public function renewServer(Request $request)
+    {
+        $secret = config('server_renewal.secret');
+        if ($secret && $request->query('secret') !== $secret) {
+            return response()->json(['error' => 'غير مصرح بتنفيذ هذه العملية'], 403);
+        }
+
+        $cycle = $this->getCurrentRenewalCycle(Carbon::now());
+        $now = Carbon::now()->format('Y-m-d H:i:s');
+
+        Setting::updateOrCreate(
+            ['key' => 'server_renewed_cycle'],
+            [
+                'value' => $cycle,
+                'display_name' => 'آخر دورة تجديد للسيرفر',
+                'type' => 'text',
+            ]
+        );
+
+        Setting::updateOrCreate(
+            ['key' => 'server_renewed_at'],
+            [
+                'value' => $now,
+                'display_name' => 'تاريخ آخر تجديد للسيرفر',
+                'type' => 'text',
+            ]
+        );
+
+        return response()->json([
+            'status' => 200,
+            'message' => "تم تفعيل تجديد السيرفر بنجاح للدورة الحالية ({$cycle}).",
+            'cycle' => $cycle,
+            'renewed_at' => $now,
+        ]);
+    }
+
+    protected function checkServerRenewal(): ?string
+    {
+        if (!config('server_renewal.enabled', true)) {
+            return null;
+        }
+
+        $now = Carbon::now();
+        $renewalDay = max(1, min(28, (int) config('server_renewal.renewal_day', 5)));
+
+        // قبل يوم التجديد في أول شهر (أو لو الدورة الحالية هي الشهر الماضي)، نتحقق من الدورة المستحقة
+        $dueCycle = $this->getCurrentRenewalCycle($now);
+
+        // إذا كنا قبل يوم التجديد من الشهر الحالي، فلا نمنع الدخول إلا إذا لم يتم تجديد دورة الشهر الماضي (اختياري)
+        // لكن المطلوب: يوم 5 من كل شهر (وما بعده حتى الدفع) يظهر أن الموعد منتهي
+        if ($now->day < $renewalDay) {
+            return null;
+        }
+
+        $renewedCycle = Setting::where('key', 'server_renewed_cycle')->value('value');
+
+        if ($renewedCycle !== $dueCycle) {
+            return config(
+                'server_renewal.expired_message',
+                'موعد تجديد السيرفر منتهي، يرجى سداد قيمة التجديد لتتمكن من تسجيل الدخول.'
+            );
+        }
+
+        return null;
+    }
+
+    protected function getCurrentRenewalCycle(Carbon $date): string
+    {
+        $renewalDay = max(1, min(28, (int) config('server_renewal.renewal_day', 5)));
+
+        if ($date->day < $renewalDay) {
+            return $date->copy()->subMonthNoOverflow()->format('Y-m');
+        }
+
+        return $date->format('Y-m');
     }
 
     // دالة مساعدة لتنسيق التوكن
