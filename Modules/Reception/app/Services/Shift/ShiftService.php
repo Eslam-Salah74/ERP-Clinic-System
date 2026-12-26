@@ -62,9 +62,10 @@ class ShiftService
             }
         }
 
-        // 3. حساب التأخير
+        // 3. حساب التأخير بناءً على إعدادات الشفتات
         $startTime = Carbon::now();
-        $officialStartTime = Carbon::today()->setHour(8)->setMinute(0);
+        $schedule = $this->resolveShiftSchedule($startTime);
+        $officialStartTime = $schedule['start'];
 
         if ($startTime->greaterThan($officialStartTime)) {
             $isLate = true;
@@ -107,8 +108,9 @@ class ShiftService
         $endTime = Carbon::now();
         $overtimeMinutes = 0;
 
-        // حساب الـ Overtime بناءً على وقت نهاية الشفت الرسمي أو المتفق عليه
-        $officialEndTime = Carbon::parse($shift->start_time)->copy()->setHour(16)->setMinute(0);
+        // حساب الـ Overtime بناءً على وقت نهاية الشفت الرسمي من الإعدادات
+        $schedule = $this->resolveShiftSchedule(Carbon::parse($shift->start_time));
+        $officialEndTime = $schedule['end'];
         if ($endTime->greaterThan($officialEndTime)) {
             $overtimeMinutes = $officialEndTime->diffInMinutes($endTime);
         }
@@ -179,5 +181,45 @@ class ShiftService
         $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
 
         return $earthRadius * $c;
+    }
+
+    /**
+     * تحديد بداية ونهاية الشفت الرسمي من جدول الإعدادات
+     *
+     * @return array{start: Carbon, end: Carbon}
+     */
+    private function resolveShiftSchedule(Carbon $referenceTime): array
+    {
+        $settings = Setting::whereIn('key', [
+            'shift_1_start',
+            'shift_1_end',
+            'shift_2_start',
+            'shift_2_end',
+        ])->pluck('value', 'key');
+
+        $shift1StartStr = $settings['shift_1_start'] ?? '09:00';
+        $shift1EndStr = $settings['shift_1_end'] ?? '16:00';
+        $shift2StartStr = $settings['shift_2_start'] ?? '16:00';
+        $shift2EndStr = $settings['shift_2_end'] ?? '00:00';
+
+        $day = $referenceTime->copy()->startOfDay();
+
+        $shift1Start = $day->copy()->setTimeFromTimeString($shift1StartStr);
+        $shift1End = $day->copy()->setTimeFromTimeString($shift1EndStr);
+        if ($shift1End->lessThanOrEqualTo($shift1Start)) {
+            $shift1End->addDay();
+        }
+
+        $shift2Start = $day->copy()->setTimeFromTimeString($shift2StartStr);
+        $shift2End = $day->copy()->setTimeFromTimeString($shift2EndStr);
+        if ($shift2End->lessThanOrEqualTo($shift2Start)) {
+            $shift2End->addDay();
+        }
+
+        if ($referenceTime->greaterThanOrEqualTo($shift2Start)) {
+            return ['start' => $shift2Start, 'end' => $shift2End];
+        }
+
+        return ['start' => $shift1Start, 'end' => $shift1End];
     }
 }

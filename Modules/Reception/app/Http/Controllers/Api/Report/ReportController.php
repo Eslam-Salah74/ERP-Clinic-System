@@ -6,14 +6,18 @@ use App\Http\Controllers\Controller;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Modules\Reception\Http\Requests\Report\DateRangeReportRequest;
+use Modules\Reception\Http\Requests\Report\PackageSubscriptionsReportRequest;
 use Modules\Reception\Http\Requests\Report\ShiftSafeReportRequest;
+use Modules\Reception\Http\Requests\Report\ShiftsReportRequest;
 use Modules\Reception\Services\Report\DashboardHomeReportService;
 use Modules\Reception\Services\Report\DepartmentReportService;
 use Modules\Reception\Services\Report\DeviceReportService;
 use Modules\Reception\Services\Report\DoctorReportService;
 use Modules\Reception\Services\Report\ExpensePayrollReportService;
 use Modules\Reception\Services\Report\FinancialReportService;
+use Modules\Reception\Services\Report\PackageSubscriptionsReportService;
 use Modules\Reception\Services\Report\ShiftSafeReportService;
+use Modules\Reception\Services\Report\ShiftsReportService;
 
 class ReportController extends Controller implements HasMiddleware
 {
@@ -25,12 +29,14 @@ class ReportController extends Controller implements HasMiddleware
         protected ExpensePayrollReportService $expensePayrollService,
         protected FinancialReportService $financialService,
         protected DashboardHomeReportService $dashboardHomeService,
+        protected ShiftsReportService $shiftsReportService,
+        protected PackageSubscriptionsReportService $packageSubscriptionsService,
     ) {}
 
     public static function middleware(): array
     {
         return [
-            new Middleware('permission:read reports|manage shifts', only: ['dailySafe', 'shiftSafe']),
+            new Middleware('permission:read reports|manage shifts', only: ['dailySafe', 'shiftSafe', 'shiftsReport']),
             new Middleware('permission:read reports', only: [
                 'homeSummary',
                 'financialSummary',
@@ -40,6 +46,7 @@ class ReportController extends Controller implements HasMiddleware
                 'singleDevice',
                 'expensesAndSalaries',
                 'transactionsLedger',
+                'packageSubscriptions',
             ]),
         ];
     }
@@ -70,6 +77,15 @@ class ReportController extends Controller implements HasMiddleware
     {
         $request->merge(['shift_id' => $id]);
         return $this->shiftSafeService->getDailySafeReport($request);
+    }
+
+    /**
+     * تقرير الشفتات (نتائج كل شفت لوحده باليوم أو الشفتين معاً)
+     * GET /api/v1/reports/shifts
+     */
+    public function shiftsReport(ShiftsReportRequest $request)
+    {
+        return $this->shiftsReportService->getShiftsReport($request);
     }
 
     /**
@@ -134,5 +150,14 @@ class ReportController extends Controller implements HasMiddleware
     public function transactionsLedger(DateRangeReportRequest $request)
     {
         return $this->financialService->getTransactionsLedger($request);
+    }
+
+    /**
+     * 8. تقرير المشتركين في العروض والباقات
+     * GET /api/v1/reports/package-subscriptions
+     */
+    public function packageSubscriptions(PackageSubscriptionsReportRequest $request)
+    {
+        return $this->packageSubscriptionsService->getReport($request);
     }
 }

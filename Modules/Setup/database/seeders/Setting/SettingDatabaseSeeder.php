@@ -74,6 +74,30 @@ class SettingDatabaseSeeder extends Seeder
                 'display_name' => 'نسبة استهلاك الباقات المشتركة المسموحة قبل سداد المتبقي (%)',
                 'type' => 'number',
             ],
+            [
+                'key' => 'shift_1_start',
+                'value' => '09:00',
+                'display_name' => 'بداية الشفت الأول',
+                'type' => 'text',
+            ],
+            [
+                'key' => 'shift_1_end',
+                'value' => '16:00',
+                'display_name' => 'نهاية الشفت الأول',
+                'type' => 'text',
+            ],
+            [
+                'key' => 'shift_2_start',
+                'value' => '16:00',
+                'display_name' => 'بداية الشفت الثاني',
+                'type' => 'text',
+            ],
+            [
+                'key' => 'shift_2_end',
+                'value' => '00:00',
+                'display_name' => 'نهاية الشفت الثاني',
+                'type' => 'text',
+            ],
         ];
 
         foreach ($settings as $setting) {

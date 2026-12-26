@@ -41,6 +41,7 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::prefix('reports')->group(function () {
         Route::get('home-summary', [ReportController::class, 'homeSummary']);
         Route::get('daily-safe', [ReportController::class, 'dailySafe']);
+        Route::get('shifts', [ReportController::class, 'shiftsReport']);
         Route::get('shifts/{id}/safe', [ReportController::class, 'shiftSafe']);
         Route::get('financial-summary', [ReportController::class, 'financialSummary']);
         Route::get('departments', [ReportController::class, 'departments']);
@@ -49,5 +50,6 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
         Route::get('devices/{id}', [ReportController::class, 'singleDevice']);
         Route::get('expenses-salaries', [ReportController::class, 'expensesAndSalaries']);
         Route::get('transactions-ledger', [ReportController::class, 'transactionsLedger']);
+        Route::get('package-subscriptions', [ReportController::class, 'packageSubscriptions']);
     });
 });
