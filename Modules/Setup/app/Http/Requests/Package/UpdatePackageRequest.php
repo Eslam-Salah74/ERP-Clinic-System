@@ -3,6 +3,7 @@
 namespace Modules\Setup\Http\Requests\Package;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Enum;
 use Modules\Setup\Enums\PackageItemTypeEnum;
 use Modules\Setup\Enums\PackageTypeEnum;
@@ -22,7 +23,8 @@ class UpdatePackageRequest extends FormRequest
             'type' => ['sometimes', new Enum(PackageTypeEnum::class)],
             'original_price' => ['nullable', 'numeric', 'min:0'],
             'price' => ['sometimes', 'numeric', 'min:0'],
-            'validity_days' => ['nullable', 'integer', 'min:1'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', Rule::when($this->filled('start_date'), 'after_or_equal:start_date')],
             'is_active' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string'],
 

@@ -382,7 +382,7 @@ class InvoiceService
                             'remaining_amount' => $pkgRemaining,
                             'status' => PatientPackageStatusEnum::ACTIVE,
                             'start_date' => today(),
-                            'expires_at' => $packageModel->validity_days ? today()->addDays($packageModel->validity_days) : null,
+                            'expires_at' => $packageModel->end_date,
                             'notes' => $invoice->notes,
                             'created_by' => $userId,
                         ]);

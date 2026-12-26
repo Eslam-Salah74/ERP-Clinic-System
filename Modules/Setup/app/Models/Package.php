@@ -21,7 +21,8 @@ class Package extends Model
         'type',
         'original_price',
         'price',
-        'validity_days',
+        'start_date',
+        'end_date',
         'is_active',
         'notes',
     ];
@@ -30,7 +31,8 @@ class Package extends Model
         'type' => PackageTypeEnum::class,
         'original_price' => 'decimal:2',
         'price' => 'decimal:2',
-        'validity_days' => 'integer',
+        'start_date' => 'date',
+        'end_date' => 'date',
         'is_active' => 'boolean',
     ];
 

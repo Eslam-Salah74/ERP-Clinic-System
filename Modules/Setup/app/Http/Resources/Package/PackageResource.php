@@ -22,7 +22,8 @@ class PackageResource extends JsonResource
             'discount_percentage' => (float) $this->original_price > 0 
                 ? round(((float) $this->original_price - (float) $this->price) / (float) $this->original_price * 100, 2)
                 : 0,
-            'validity_days' => $this->validity_days,
+            'start_date' => $this->start_date?->format('Y-m-d'),
+            'end_date' => $this->end_date?->format('Y-m-d'),
             'is_active' => (bool) $this->is_active,
             'notes' => $this->notes,
             'items' => PackageItemResource::collection($this->whenLoaded('items')),
