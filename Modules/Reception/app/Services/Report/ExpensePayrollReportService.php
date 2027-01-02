@@ -138,7 +138,7 @@ class ExpensePayrollReportService
                 'period'             => [
                     'start_date' => $startDate->format('Y-m-d'),
                     'end_date'   => $endDate->format('Y-m-d'),
-                    'days_count' => $startDate->diffInDays($endDate) + 1,
+                    'days_count' => (int) $startDate->copy()->startOfDay()->diffInDays($endDate->copy()->startOfDay()) + 1,
                 ],
                 'grand_total_spent'  => [
                     'total_expenses'           => round($totalExpensesAmount, 2),

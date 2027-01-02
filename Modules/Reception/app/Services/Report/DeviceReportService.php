@@ -59,7 +59,7 @@ class DeviceReportService
             ->whereIn('service_id', $serviceIds)
             ->whereHas('invoice', function ($q) use ($startDate, $endDate, $doctorId) {
                 $q->whereBetween('created_at', [$startDate, $endDate])
-                  ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value);
+                  ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value]);
 
                 if ($doctorId) {
                     $q->where('doctor_id', $doctorId);
@@ -79,10 +79,15 @@ class DeviceReportService
         $totalSessionsCountAll      = 0;
 
         foreach ($deviceServices as $device) {
-            $itemsForThisDevice = $invoiceItems->where('service_id', $device->id);
+            $itemsForThisDevice = $invoiceItems->where('service_id', $device->id)
+                ->filter(fn($item) => max(0, (int) $item->quantity - (int) ($item->returned_qty ?? 0)) > 0);
 
-            $sessionsCount = (int) $itemsForThisDevice->sum('quantity');
-            $deviceRevenue = (float) $itemsForThisDevice->sum('total_price');
+            $sessionsCount = (int) $itemsForThisDevice->sum(fn($item) => max(0, (int) $item->quantity - (int) ($item->returned_qty ?? 0)));
+            $deviceRevenue = (float) $itemsForThisDevice->sum(function ($item) {
+                $rawQty = (int) $item->quantity;
+                $netQty = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                return $rawQty > 0 ? round(((float) $item->total_price / $rawQty) * $netQty, 2) : 0.00;
+            });
             $uniquePatients = $itemsForThisDevice->map(fn($item) => $item->invoice?->patient_id)->filter()->unique()->count();
 
             // 1. حساب المستلزمات الطبية والمواد المستهلكة من المخزن
@@ -141,8 +146,12 @@ class DeviceReportService
                             'commissions_earned'=> 0.00,
                         ];
                     }
-                    $doctorsBreakdown[$doc->id]['sessions_count']     += (int) $invItem->quantity;
-                    $doctorsBreakdown[$doc->id]['revenue_generated'] += (float) $invItem->total_price;
+                    $netInvQty = max(0, (int) $invItem->quantity - (int) ($invItem->returned_qty ?? 0));
+                    $netInvTotal = (int) $invItem->quantity > 0
+                        ? round(((float) $invItem->total_price / (int) $invItem->quantity) * $netInvQty, 2)
+                        : 0.00;
+                    $doctorsBreakdown[$doc->id]['sessions_count']     += $netInvQty;
+                    $doctorsBreakdown[$doc->id]['revenue_generated'] += $netInvTotal;
                     $doctorsBreakdown[$doc->id]['commissions_earned']+= $docCommAmount;
                 }
 

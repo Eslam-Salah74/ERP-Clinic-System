@@ -14,7 +14,7 @@ Route::prefix('v1/auth')->group(function () {
     Route::get('server/renew', [AuthController::class, 'renewServer']);
 
 
-    Route::middleware('auth:api')->group(function () {
+    Route::middleware(['auth:api', 'shift.active'])->group(function () {
         Route::get('me', [AuthController::class, 'me']);
         Route::post('logout', [AuthController::class, 'logout']);
         Route::apiResource('roles', RoleController::class);

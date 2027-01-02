@@ -45,7 +45,10 @@ class DashboardHomeReportService
             ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value);
 
         if ($deptId) {
-            $invoicesQuery->whereHas('items.service', fn($q) => $q->where('department_id', $deptId));
+            $invoicesQuery->whereHas('items', function ($q) use ($deptId) {
+                $q->whereHas('service', fn($sq) => $sq->where('department_id', $deptId))
+                  ->orWhereHas('package', fn($pq) => $pq->where('department_id', $deptId));
+            });
         }
 
         if ($doctorId) {
@@ -55,7 +58,11 @@ class DashboardHomeReportService
         $invoices = $invoicesQuery->get();
 
         // 2. السندات المالية (المقبوضات والمرتجعات)
-        $transactions = Transaction::whereBetween('created_at', [$startDate, $endDate])->get();
+        $transactionsQuery = Transaction::whereBetween('created_at', [$startDate, $endDate]);
+        if ($deptId || $doctorId) {
+            $transactionsQuery->whereIn('invoice_id', $invoices->pluck('id'));
+        }
+        $transactions = $transactionsQuery->get();
 
         // 3. المصروفات التشغيلية
         $expenses = Expense::whereBetween('expense_date', [$formattedStart, $formattedEnd])->get();
@@ -81,7 +88,7 @@ class DashboardHomeReportService
         $netInvoicedTotal   = (float) $invoices->sum('grand_total');
         $totalPaidCollected = (float) $invoices->sum('paid_amount');
         $totalRemainingDebt = (float) $invoices->sum('remaining_amount');
-        $totalRefunds       = (float) $transactions->where('type', TransactionTypeEnum::REFUND)->sum('amount');
+        $totalRefunds       = (float) $invoices->sum('refunded_amount');
         $netRealizedRevenue = max(0, $netInvoicedTotal - $totalRefunds);
 
         // تصنيف الإيرادات وحساب المستهلكات المخزنية والعمولات
@@ -110,8 +117,18 @@ class DashboardHomeReportService
             }
 
             foreach ($inv->items as $item) {
-                $itemTotal = (float) $item->total_price;
-                $itemQty   = (int) $item->quantity;
+                if ($inv->status === InvoiceStatusEnum::REFUNDED->value || $inv->status === InvoiceStatusEnum::REFUNDED) {
+                    continue;
+                }
+
+                $rawQty    = (int) $item->quantity;
+                $itemQty   = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                if ($itemQty <= 0) {
+                    continue;
+                }
+                $itemTotal = $rawQty > 0
+                    ? round(((float) $item->total_price / $rawQty) * $itemQty, 2)
+                    : 0.00;
 
                 // عمولة الطبيب على البند إن وجدت
                 $itemComm = 0.00;
@@ -225,7 +242,7 @@ class DashboardHomeReportService
         $todayDate = Carbon::today()->toDateString();
         $todayAppointmentsCount = Appointment::whereDate('appointment_date', $todayDate)->count();
         $todayInvoices = Invoice::whereDate('created_at', $todayDate)->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)->get();
-        $todayRevenue = (float) $todayInvoices->sum('grand_total');
+        $todayRevenue = max(0, (float) $todayInvoices->sum('grand_total') - (float) $todayInvoices->sum('refunded_amount'));
         $openShiftsCount = Shift::where('status', ShiftStatusEnum::OPEN->value)->count();
 
         return API::newInstance()
@@ -236,7 +253,7 @@ class DashboardHomeReportService
                     'preset'     => $request->input('period_preset', 'this_month'),
                     'start_date' => $startDate->format('Y-m-d'),
                     'end_date'   => $endDate->format('Y-m-d'),
-                    'days_count' => $startDate->diffInDays($endDate) + 1,
+                    'days_count' => (int) $startDate->copy()->startOfDay()->diffInDays($endDate->copy()->startOfDay()) + 1,
                     'department_id' => $deptId,
                     'doctor_id'     => $doctorId,
                 ],

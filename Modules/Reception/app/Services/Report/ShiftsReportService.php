@@ -5,6 +5,7 @@ namespace Modules\Reception\Services\Report;
 use App\Support\API;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Modules\HR\Models\Expense;
 use Modules\Reception\Enums\PaymentMethodEnum;
 use Modules\Reception\Enums\ShiftStatusEnum;
@@ -12,6 +13,7 @@ use Modules\Reception\Enums\TransactionTypeEnum;
 use Modules\Reception\Models\Invoice;
 use Modules\Reception\Models\Shift;
 use Modules\Reception\Models\Transaction;
+use Modules\Reception\Services\Shift\ShiftService;
 use Modules\Setup\Enums\ServiceTypeEnum;
 use Modules\Setup\Models\Setting;
 
@@ -22,6 +24,8 @@ class ShiftsReportService
      */
     public function getShiftsReport($request)
     {
+        Cache::remember('shifts:auto_close_global', 60, fn () => app(ShiftService::class)->autoCloseExpiredShifts());
+
         $date        = $request->input('date');
         $startDate   = $request->input('start_date');
         $endDate     = $request->input('end_date');
@@ -166,7 +170,7 @@ class ShiftsReportService
         $totalCashOut    = $cashExpenses + $cashRefunds;
 
         $expectedCash   = ($totalInitialBalance + $cashInflows) - $totalCashOut;
-        $hasClosed      = $shifts->contains(fn($s) => $s->status === ShiftStatusEnum::CLOSED);
+        $hasClosed      = $shifts->contains(fn($s) => $s->status === ShiftStatusEnum::CLOSED && $s->final_balance !== null);
         $totalDiff      = $hasClosed ? round($totalFinalBalance - $expectedCash, 2) : 0.00;
 
         $consultationsCount = 0;
@@ -175,16 +179,23 @@ class ShiftsReportService
         $directSalesCount   = 0;
 
         foreach ($invoices as $inv) {
+            if (in_array($inv->status->value ?? $inv->status, [\Modules\Reception\Enums\InvoiceStatusEnum::CANCELLED->value, \Modules\Reception\Enums\InvoiceStatusEnum::REFUNDED->value])) {
+                continue;
+            }
             foreach ($inv->items as $item) {
+                $netQty = max(0, (int) $item->quantity - (int) ($item->returned_qty ?? 0));
+                if ($netQty <= 0) {
+                    continue;
+                }
                 if ($item->item_type === 'product') {
-                    $directSalesCount += (int) $item->quantity;
+                    $directSalesCount += $netQty;
                 } elseif ($item->service) {
                     if ($item->service->type === ServiceTypeEnum::CONSULTATION) {
-                        $consultationsCount += (int) $item->quantity;
+                        $consultationsCount += $netQty;
                     } elseif ($item->service->type === ServiceTypeEnum::DEVICE) {
-                        $devicesCount += (int) $item->quantity;
+                        $devicesCount += $netQty;
                     } else {
-                        $servicesCount += (int) $item->quantity;
+                        $servicesCount += $netQty;
                     }
                 }
             }

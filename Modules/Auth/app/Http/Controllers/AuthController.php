@@ -27,6 +27,13 @@ class AuthController extends Controller
             return response()->json(['error' => 'رقم الهاتف أو كلمة المرور غير صحيحة'], 401);
         }
 
+        // إغلاق أي شفت منتهي الصلاحية للمستخدم عند تسجيل الدخول
+        try {
+            app(\Modules\Reception\Services\Shift\ShiftService::class)->autoCloseExpiredShifts(auth('api')->id());
+        } catch (\Throwable $e) {
+            // Silently ignore
+        }
+
         // فحص وتحديث الإشعارات تلقائياً عند تسجيل الدخول بدون كرون جوب
         try {
             app(\Modules\Setup\Services\Notification\NotificationService::class)->checkAndSendNotifications();
@@ -40,10 +47,16 @@ class AuthController extends Controller
     // 2. جلب بيانات المستخدم الحالي
     public function me()
     {
-        $user = auth('api')->user();
+        $user = auth('api')->user()->load(['role.permissions', 'shift']);
+        $unsettledShift = \Modules\Reception\Models\Shift::where('user_id', $user->id)
+            ->where('status', \Modules\Reception\Enums\ShiftStatusEnum::CLOSED->value)
+            ->whereNull('final_balance')
+            ->latest('id')
+            ->first();
 
         return response()->json([
-            'data' => $user->load(['role.permissions', 'shift']) // بنجيب اليوزر مع الرول بتاعته وصلاحياته
+            'data' => $user, // بنجيب اليوزر مع الرول بتاعته وصلاحياته
+            'unsettled_shift' => $unsettledShift ? new \Modules\Reception\Http\Resources\Shift\ShiftResource($unsettledShift) : null,
         ]);
     }
 
@@ -136,11 +149,19 @@ class AuthController extends Controller
     protected function respondWithToken($token)
     {
         $ttl = auth('api')->factory()->getTTL();
+        $user = auth('api')->user()->load(['role.permissions', 'shift']);
+        $unsettledShift = \Modules\Reception\Models\Shift::where('user_id', $user->id)
+            ->where('status', \Modules\Reception\Enums\ShiftStatusEnum::CLOSED->value)
+            ->whereNull('final_balance')
+            ->latest('id')
+            ->first();
+
         return response()->json([
             'access_token' => $token,
             'token_type' => 'bearer',
             'expires_in' => $ttl ? $ttl * 60 : null,
-            'user' => auth('api')->user()->load(['role.permissions', 'shift'])
+            'user' => $user,
+            'unsettled_shift' => $unsettledShift ? new \Modules\Reception\Http\Resources\Shift\ShiftResource($unsettledShift) : null,
         ]);
     }
 }

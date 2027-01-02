@@ -145,6 +145,124 @@ class PatientPackageService
     }
 
     /**
+     * تسجيل باقة قديمة (رصيد افتتاحي من قبل تشغيل السيستم) بدون إصدار فاتورة مبيعات أو حركة خزنة أو عمولة طبيب
+     */
+    public function importLegacy($request)
+    {
+        $validated = $this->resolveValidated($request);
+        $package = Package::with('items')->find($validated['package_id']);
+
+        if (!$package) {
+            return API::newInstance()->isError('الباقة المحددة غير موجودة.')->build();
+        }
+
+        $totalPrice = isset($validated['total_price']) ? (float) $validated['total_price'] : (float) $package->price;
+        $paidAmount = (float) ($validated['paid_amount'] ?? 0);
+
+        if ($paidAmount > $totalPrice) {
+            return API::newInstance()->isError("المبلغ المدفوع ({$paidAmount} ج) أكبر من إجمالي سعر الباقة ({$totalPrice} ج).")->build();
+        }
+
+        $remainingAmount = max(0, round($totalPrice - $paidAmount, 2));
+        $startDate = !empty($validated['start_date'])
+            ? Carbon::parse($validated['start_date'])->startOfDay()
+            : Carbon::today();
+
+        $expiresAt = !empty($validated['expires_at'])
+            ? Carbon::parse($validated['expires_at'])->startOfDay()
+            : ($package->validity_days ? $startDate->copy()->addDays((int) $package->validity_days) : null);
+
+        $balanceOverrides = collect($validated['balances'] ?? []);
+        $defaultConsumed = isset($validated['consumed_quantity']) ? (float) $validated['consumed_quantity'] : 0.0;
+
+        try {
+            $patientPackage = DB::transaction(function () use (
+                $validated,
+                $package,
+                $totalPrice,
+                $paidAmount,
+                $remainingAmount,
+                $startDate,
+                $expiresAt,
+                $balanceOverrides,
+                $defaultConsumed
+            ) {
+                $patientPackage = PatientPackage::create([
+                    'patient_id' => $validated['patient_id'],
+                    'package_id' => $package->id,
+                    'invoice_id' => null,
+                    'total_price' => $totalPrice,
+                    'paid_amount' => $paidAmount,
+                    'remaining_amount' => $remainingAmount,
+                    'status' => PatientPackageStatusEnum::ACTIVE->value,
+                    'start_date' => $startDate->toDateString(),
+                    'expires_at' => $expiresAt?->toDateString(),
+                    'notes' => $validated['notes'] ?? ('رصيد افتتاحي لباقة قديمة: ' . $package->name),
+                    'created_by' => Auth::id(),
+                ]);
+
+                $totalRemainingAll = 0.0;
+
+                foreach ($package->items as $pItem) {
+                    $totalQty = (float) $pItem->quantity;
+                    $consumedQty = $package->items->count() === 1 ? $defaultConsumed : 0.0;
+
+                    if ($balanceOverrides->isNotEmpty()) {
+                        $override = $balanceOverrides->first(function ($b) use ($pItem) {
+                            if (!empty($b['package_item_id']) && (int) $b['package_item_id'] === (int) $pItem->id) {
+                                return true;
+                            }
+                            if (!empty($b['service_id']) && (int) $b['service_id'] === (int) $pItem->service_id) {
+                                return true;
+                            }
+                            if (!empty($b['product_id']) && (int) $b['product_id'] === (int) $pItem->product_id) {
+                                return true;
+                            }
+                            return false;
+                        });
+
+                        if ($override !== null) {
+                            $consumedQty = (float) ($override['consumed_quantity'] ?? 0);
+                        }
+                    }
+
+                    if ($consumedQty > $totalQty) {
+                        throw new \Exception("الكمية المستهلكة مسبقاً ({$consumedQty}) أكبر من إجمالي كمية البند ({$totalQty}).");
+                    }
+
+                    $remainingQty = max(0, round($totalQty - $consumedQty, 2));
+                    $totalRemainingAll += $remainingQty;
+
+                    PatientPackageBalance::create([
+                        'patient_package_id' => $patientPackage->id,
+                        'item_type' => $pItem->item_type,
+                        'service_id' => $pItem->service_id,
+                        'product_id' => $pItem->product_id,
+                        'custom_name' => $pItem->custom_name,
+                        'total_quantity' => $totalQty,
+                        'consumed_quantity' => $consumedQty,
+                        'remaining_quantity' => $remainingQty,
+                        'unit' => $pItem->unit,
+                    ]);
+                }
+
+                if ($package->items->isNotEmpty() && $totalRemainingAll <= 0) {
+                    $patientPackage->update(['status' => PatientPackageStatusEnum::COMPLETED->value]);
+                }
+
+                return $patientPackage;
+            });
+
+            return API::newInstance()
+                ->isCreated('تم تسجيل الباقة القديمة وأرصدتها المتبقية بنجاح بدون التأثير على الخزينة أو عمولات الأطباء.')
+                ->setData(new PatientPackageResource($patientPackage->load(['patient', 'package.department', 'balances.service', 'balances.product'])))
+                ->build();
+        } catch (\Exception $e) {
+            return API::newInstance()->isError($e->getMessage())->build();
+        }
+    }
+
+    /**
      * استهلاك جلسة أو كمية من باقة المريض وربطها بالطبيب المنفذ
      */
     public function consume($request)

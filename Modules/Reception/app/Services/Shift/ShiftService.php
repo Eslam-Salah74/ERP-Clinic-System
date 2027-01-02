@@ -18,6 +18,7 @@ class ShiftService
 {
     public function index($request, ShiftFilter $filter)
     {
+        \Illuminate\Support\Facades\Cache::remember('shifts:auto_close_global', 60, fn () => $this->autoCloseExpiredShifts());
         $data = Shift::filter($filter)->with('user')->latest()->paginate(10);
         return API::newInstance()->isOk('Data retrieved successfully')->setData(ShiftResource::collection($data))->build();
     }
@@ -25,6 +26,9 @@ class ShiftService
     public function openShift($request)
     {
         $userId = Auth::id();
+
+        // إغلاق أي شفتات منتهية الصلاحية لهذا المستخدم تلقائياً بناءً على مواعيد الإعدادات
+        $this->autoCloseExpiredShifts($userId);
 
         // 1. التأكد أن المستخدم ليس لديه شفت مفتوح بالفعل
         $activeShift = Shift::where('user_id', $userId)
@@ -101,18 +105,26 @@ class ShiftService
     {
         $shift = Shift::where('id', $id)->where('user_id', Auth::id())->first();
 
-        if (!$shift || $shift->status === ShiftStatusEnum::CLOSED->value) {
-            return API::newInstance()->isError('الشفت غير موجود أو مغلق بالفعل.')->build();
+        if (!$shift) {
+            return API::newInstance()->isError('الشفت غير موجود.')->build();
         }
 
-        $endTime = Carbon::now();
-        $overtimeMinutes = 0;
+        $isAlreadyAutoClosed = ($shift->status === ShiftStatusEnum::CLOSED && $shift->final_balance === null);
 
-        // حساب الـ Overtime بناءً على وقت نهاية الشفت الرسمي من الإعدادات
-        $schedule = $this->resolveShiftSchedule(Carbon::parse($shift->start_time));
-        $officialEndTime = $schedule['end'];
-        if ($endTime->greaterThan($officialEndTime)) {
-            $overtimeMinutes = $officialEndTime->diffInMinutes($endTime);
+        if ($shift->status === ShiftStatusEnum::CLOSED && !$isAlreadyAutoClosed) {
+            return API::newInstance()->isError('الشفت مغلق وتم تسوية رصيده الختامي بالفعل.')->build();
+        }
+
+        $endTime = $isAlreadyAutoClosed ? Carbon::parse($shift->end_time) : Carbon::now();
+        $overtimeMinutes = $isAlreadyAutoClosed ? (int) $shift->overtime_minutes : 0;
+
+        if (!$isAlreadyAutoClosed) {
+            // حساب الـ Overtime بناءً على وقت نهاية الشفت الرسمي من الإعدادات
+            $schedule = $this->resolveShiftSchedule(Carbon::parse($shift->start_time));
+            $officialEndTime = $schedule['end'];
+            if ($endTime->greaterThan($officialEndTime)) {
+                $overtimeMinutes = $officialEndTime->diffInMinutes($endTime);
+            }
         }
 
         // الحسابات المالية
@@ -130,13 +142,11 @@ class ShiftService
         $actualBalance = (float) $request->input('final_balance', 0);
         $difference = $actualBalance - $expectedBalance;
 
-        // تحديث الشفت (بدون المساس أبداً بـ start_time) وحفظ العجز والزيادة لو متوفرة في الجدول عندك
+        // تحديث الشفت (بدون المساس أبداً بـ start_time)
         $shift->update([
             'status' => ShiftStatusEnum::CLOSED->value,
-            'end_time' => $endTime, // هنا يتم تسجيل وقت الإغلاق بدقة
+            'end_time' => $endTime,
             'final_balance' => $actualBalance,
-            'expected_balance' => $expectedBalance,
-            'difference' => $difference,
             'overtime_minutes' => $overtimeMinutes,
         ]);
 
@@ -221,5 +231,55 @@ class ShiftService
         }
 
         return ['start' => $shift1Start, 'end' => $shift1End];
+    }
+
+    /**
+     * التحقق مما إذا كان الشفت المفتوح قد تجاوز وقت نهايته الرسمي في الإعدادات
+     */
+    public function isShiftExpired(Shift $shift, ?Carbon $now = null): bool
+    {
+        if ($shift->status !== ShiftStatusEnum::OPEN) {
+            return false;
+        }
+
+        $now = $now ?? Carbon::now();
+        $schedule = $this->resolveShiftSchedule(Carbon::parse($shift->start_time));
+
+        return $now->greaterThanOrEqualTo($schedule['end']);
+    }
+
+    /**
+     * إغلاق الشفتات المفتوحة التي انتهى وقتها الرسمي تلقائياً
+     */
+    public function autoCloseExpiredShifts(?int $userId = null): int
+    {
+        $now = Carbon::now();
+        $query = Shift::where('status', ShiftStatusEnum::OPEN->value);
+
+        if ($userId !== null) {
+            $query->where('user_id', $userId);
+        }
+
+        $openShifts = $query->get();
+        $closedCount = 0;
+
+        foreach ($openShifts as $shift) {
+            $schedule = $this->resolveShiftSchedule(Carbon::parse($shift->start_time));
+            $officialEnd = $schedule['end'];
+
+            if ($now->greaterThanOrEqualTo($officialEnd)) {
+                // نترك final_balance = null ليتمكن الموظف من إدخال الرصيد الختامي لاحقاً عبر closeShift
+                $shift->update([
+                    'status'           => ShiftStatusEnum::CLOSED->value,
+                    'end_time'         => $officialEnd,
+                    'final_balance'    => null,
+                    'overtime_minutes' => 0,
+                ]);
+
+                $closedCount++;
+            }
+        }
+
+        return $closedCount;
     }
 }

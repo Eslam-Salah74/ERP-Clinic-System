@@ -53,7 +53,7 @@ class DoctorReportService
         $invoices = Invoice::with(['items.service.department', 'patient'])
             ->whereIn('doctor_id', $doctorIds)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)
+            ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value])
             ->get();
 
         // 2. جلب المتابعات الخاصة بهؤلاء الأطباء
@@ -88,8 +88,14 @@ class DoctorReportService
                     }
 
                     $service   = $item->service;
-                    $itemTotal = (float) $item->total_price;
-                    $itemQty   = (int) $item->quantity;
+                    $rawQty    = (int) $item->quantity;
+                    $itemQty   = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                    if ($itemQty <= 0) {
+                        continue;
+                    }
+                    $itemTotal = $rawQty > 0
+                        ? round(((float) $item->total_price / $rawQty) * $itemQty, 2)
+                        : 0.00;
 
                     $totalDocRevenue += $itemTotal;
 

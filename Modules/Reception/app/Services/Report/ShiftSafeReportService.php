@@ -140,7 +140,7 @@ class ShiftSafeReportService
 
         // حساب الرصيد المتوقع والعجز والزيادة
         $expectedCashBalance = ($totalInitialBalance + $cashInflows) - $totalCashOutflows;
-        $hasClosedShifts     = $shifts->contains(fn($s) => $s->status === ShiftStatusEnum::CLOSED);
+        $hasClosedShifts     = $shifts->contains(fn($s) => $s->status === ShiftStatusEnum::CLOSED && $s->final_balance !== null);
         $totalDifference     = $hasClosedShifts ? round($totalFinalBalance - $expectedCashBalance, 2) : 0.00;
 
         $statusNote = 'قيد العمل (شفت مفتوح)';
@@ -161,16 +161,23 @@ class ShiftSafeReportService
         $directSalesCount   = 0;
 
         foreach ($invoices as $inv) {
+            if (in_array($inv->status->value ?? $inv->status, [\Modules\Reception\Enums\InvoiceStatusEnum::CANCELLED->value, \Modules\Reception\Enums\InvoiceStatusEnum::REFUNDED->value])) {
+                continue;
+            }
             foreach ($inv->items as $item) {
+                $netQty = max(0, (int) $item->quantity - (int) ($item->returned_qty ?? 0));
+                if ($netQty <= 0) {
+                    continue;
+                }
                 if ($item->item_type === 'product') {
-                    $directSalesCount += (int) $item->quantity;
+                    $directSalesCount += $netQty;
                 } elseif ($item->service) {
                     if ($item->service->type === ServiceTypeEnum::CONSULTATION) {
-                        $consultationsCount += (int) $item->quantity;
+                        $consultationsCount += $netQty;
                     } elseif ($item->service->type === ServiceTypeEnum::DEVICE) {
-                        $devicesCount += (int) $item->quantity;
+                        $devicesCount += $netQty;
                     } else {
-                        $servicesCount += (int) $item->quantity;
+                        $servicesCount += $netQty;
                     }
                 }
             }

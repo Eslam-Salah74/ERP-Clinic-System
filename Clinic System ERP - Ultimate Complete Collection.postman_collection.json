@@ -2388,6 +2388,48 @@
                             "response": []
                         },
                         {
+                            "name": "Import Legacy Patient Package (تسجيل باقة قديمة برصيد افتتاحي بدون فاتورة أو عمولة دكتور)",
+                            "request": {
+                                "auth": {
+                                    "type": "bearer",
+                                    "bearer": [
+                                        {
+                                            "key": "token",
+                                            "value": "{{token}}",
+                                            "type": "string"
+                                        }
+                                    ]
+                                },
+                                "method": "POST",
+                                "header": [
+                                    {
+                                        "key": "Accept",
+                                        "value": "application/json"
+                                    }
+                                ],
+                                "body": {
+                                    "mode": "raw",
+                                    "raw": "{\n    \"patient_id\": 1,\n    \"package_id\": 1,\n    \"total_price\": 4000,\n    \"paid_amount\": 2000,\n    \"consumed_quantity\": 5,\n    \"start_date\": \"2026-11-01\",\n    \"expires_at\": \"2027-05-01\",\n    \"notes\": \"رصيد افتتاحي لباقة قديمة من قبل تشغيل السيستم\"\n}",
+                                    "options": {
+                                        "raw": {
+                                            "language": "json"
+                                        }
+                                    }
+                                },
+                                "url": {
+                                    "raw": "{{base_url}}/patient-packages/import-legacy",
+                                    "host": [
+                                        "{{base_url}}"
+                                    ],
+                                    "path": [
+                                        "patient-packages",
+                                        "import-legacy"
+                                    ]
+                                }
+                            },
+                            "response": []
+                        },
+                        {
                             "name": "Consume Session / Balance (خصم جلسة / نبضات / مل بضغطة زر وبدون فاتورة)",
                             "request": {
                                 "auth": {

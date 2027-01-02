@@ -41,11 +41,11 @@ class DepartmentReportService
             'patient'
         ])
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)
+            ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value])
             ->get();
 
-        // إجمالي دخل المركز في هذه الفترة لحساب نسب الأقسام بدقة
-        $totalClinicRevenue = (float) $invoices->sum('grand_total');
+        // إجمالي دخل المركز الصافي في هذه الفترة لحساب نسب الأقسام بدقة
+        $totalClinicRevenue = max(0, (float) $invoices->sum('grand_total') - (float) $invoices->sum('refunded_amount'));
 
         $departmentsData = [];
         $totalConsultationsAll = 0;
@@ -79,9 +79,15 @@ class DepartmentReportService
 
                     // التحقق هل الخدمة تابعة لهذا القسم
                     if ((int) $item->service->department_id === (int) $dept->id) {
+                        $rawQty    = (int) $item->quantity;
+                        $itemQty   = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                        if ($itemQty <= 0) {
+                            continue;
+                        }
                         $hasItemsInDept = true;
-                        $itemTotal = (float) $item->total_price;
-                        $itemQty   = (int) $item->quantity;
+                        $itemTotal = $rawQty > 0
+                            ? round(((float) $item->total_price / $rawQty) * $itemQty, 2)
+                            : 0.00;
 
                         $deptRevenue += $itemTotal;
 

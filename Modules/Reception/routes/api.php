@@ -12,7 +12,7 @@ use Modules\Reception\Http\Controllers\Api\Shift\ShiftController;
 use Modules\Reception\Http\Controllers\Api\Report\ReportController;
 
 
-Route::middleware(['auth:api'])->prefix('v1')->group(function () {
+Route::middleware(['auth:api', 'shift.active'])->prefix('v1')->group(function () {
     Route::get('patients/{id}/profile', [PatientController::class, 'profile']);
     Route::get('patients/{id}/file', [PatientController::class, 'profile']);
     Route::get('patients/{id}/active-packages', [PatientPackageController::class, 'patientActivePackages']);
@@ -24,6 +24,7 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::get('patient-packages', [PatientPackageController::class, 'index']);
     Route::get('patient-packages/{id}', [PatientPackageController::class, 'show']);
     Route::post('patient-packages/subscribe', [PatientPackageController::class, 'subscribe']);
+    Route::post('patient-packages/import-legacy', [PatientPackageController::class, 'importLegacy']);
     Route::post('patient-packages/consume', [PatientPackageController::class, 'consume']);
     Route::post('patient-packages/{id}/pay-debt', [PatientPackageController::class, 'payDebt']);
 

@@ -38,7 +38,10 @@ class FinancialReportService
             ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value);
 
         if ($deptId = $request->input('department_id')) {
-            $invoicesQuery->whereHas('items.service', fn($q) => $q->where('department_id', $deptId));
+            $invoicesQuery->whereHas('items', function ($q) use ($deptId) {
+                $q->whereHas('service', fn($sq) => $sq->where('department_id', $deptId))
+                  ->orWhereHas('package', fn($pq) => $pq->where('department_id', $deptId));
+            });
         }
 
         if ($docId = $request->input('doctor_id')) {
@@ -48,7 +51,11 @@ class FinancialReportService
         $invoices = $invoicesQuery->get();
 
         // 2. السندات المالية (المقبوضات والمرتجعات) خلال الفترة
-        $transactions = Transaction::whereBetween('created_at', [$startDate, $endDate])->get();
+        $transactionsQuery = Transaction::whereBetween('created_at', [$startDate, $endDate]);
+        if ($request->filled('department_id') || $request->filled('doctor_id')) {
+            $transactionsQuery->whereIn('invoice_id', $invoices->pluck('id'));
+        }
+        $transactions = $transactionsQuery->get();
 
         // 3. المصروفات التشغيلية
         $expenses = Expense::whereBetween('expense_date', [$formattedStart, $formattedEnd])->get();
@@ -72,18 +79,22 @@ class FinancialReportService
         $netInvoicedTotal   = (float) $invoices->sum('grand_total');
         $totalPaidCollected = (float) $invoices->sum('paid_amount');
         $totalRemainingDebt = (float) $invoices->sum('remaining_amount');
-        $totalRefunds       = (float) $transactions->where('type', TransactionTypeEnum::REFUND)->sum('amount');
+        $totalRefunds       = (float) $invoices->sum('refunded_amount');
 
-        // تصنيف الإيرادات حسب نوع الخدمة
-        $consultationsRev = 0.00;
-        $servicesRev      = 0.00;
-        $devicesRev       = 0.00;
-        $directSalesRev   = 0.00;
+        // تصنيف الإيرادات حسب نوع الخدمة (صافي بعد خصم المرتجع)
+        $consultationsRev       = 0.00;
+        $servicesRev            = 0.00;
+        $devicesRev             = 0.00;
+        $directSalesRev         = 0.00;
+        $packagesRev            = 0.00;
+        $packageDebtPaymentsRev = 0.00;
 
-        $consultationsCount = 0;
-        $servicesCount      = 0;
-        $devicesCount       = 0;
-        $directSalesCount   = 0;
+        $consultationsCount       = 0;
+        $servicesCount            = 0;
+        $devicesCount             = 0;
+        $directSalesCount         = 0;
+        $packagesCount            = 0;
+        $packageDebtPaymentsCount = 0;
 
         // حساب تكلفة البضاعة والمستلزمات المستهلكة (COGS)
         $itemsCosts = $this->loadItemsCosts();
@@ -91,35 +102,48 @@ class FinancialReportService
 
         foreach ($invoices as $inv) {
             foreach ($inv->items as $item) {
-                $itemTotal = (float) $item->total_price;
-                $itemQty   = (int) $item->quantity;
+                $rawQty    = (int) $item->quantity;
+                $netQty    = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                $itemTotal = $rawQty > 0
+                    ? round(((float) $item->total_price / $rawQty) * $netQty, 2)
+                    : 0.00;
+
+                if ($netQty <= 0) {
+                    continue;
+                }
 
                 if ($item->item_type === 'product') {
                     $directSalesRev   += $itemTotal;
-                    $directSalesCount += $itemQty;
+                    $directSalesCount += $netQty;
 
-                    // تكلفة المنتج المباع
+                    // تكلفة المنتج المباع (للكمية الصافية غير المستردة)
                     $unitCost = $itemsCosts[$item->product_id] ?? 0.00;
-                    $totalConsumablesCost += ($unitCost * $itemQty);
+                    $totalConsumablesCost += ($unitCost * $netQty);
+                } elseif ($item->item_type === 'package') {
+                    $packagesRev   += $itemTotal;
+                    $packagesCount += $netQty;
+                } elseif ($item->item_type === 'package_debt_payment') {
+                    $packageDebtPaymentsRev   += $itemTotal;
+                    $packageDebtPaymentsCount += $netQty;
                 } elseif ($item->service) {
                     $svc = $item->service;
                     if ($svc->type === ServiceTypeEnum::CONSULTATION) {
                         $consultationsRev   += $itemTotal;
-                        $consultationsCount += $itemQty;
+                        $consultationsCount += $netQty;
                     } elseif ($svc->type === ServiceTypeEnum::DEVICE) {
                         $devicesRev   += $itemTotal;
-                        $devicesCount += $itemQty;
+                        $devicesCount += $netQty;
                     } else {
                         $servicesRev   += $itemTotal;
-                        $servicesCount += $itemQty;
+                        $servicesCount += $netQty;
                     }
 
-                    // حساب تكلفة مستلزمات الخدمة من service_items
+                    // حساب تكلفة مستلزمات الخدمة من service_items (للكمية الصافية)
                     if ($svc->items) {
                         foreach ($svc->items as $sItem) {
                             $qtyPerSvc = (float) ($sItem->pivot->quantity ?? 1);
                             $uCost = (float) ($sItem->pivot->price > 0 ? $sItem->pivot->price : ($itemsCosts[$sItem->id] ?? 0));
-                            $totalConsumablesCost += ($qtyPerSvc * $itemQty * $uCost);
+                            $totalConsumablesCost += ($qtyPerSvc * $netQty * $uCost);
                         }
                     }
                 }
@@ -171,7 +195,7 @@ class FinancialReportService
         // توضيح فواتير الشراء متعددة الشهور (إجابة حاسمة لتساؤل المالك)
         $unconsumedGain = max(0, $purchasesTotal - $totalDirectCostCOGS);
 
-        $daysCount = $startDate->diffInDays($endDate) + 1;
+        $daysCount = (int) $startDate->copy()->startOfDay()->diffInDays($endDate->copy()->startOfDay()) + 1;
         $uniquePatients = $invoices->pluck('patient_id')->filter()->unique()->count();
 
         return API::newInstance()
@@ -219,10 +243,12 @@ class FinancialReportService
                         'refunds_deducted'         => round($totalRefunds, 2),
                         'net_realized_revenue'     => round($netRealizedRevenue, 2),
                         'by_category'              => [
-                            'consultations' => ['count' => $consultationsCount, 'revenue' => round($consultationsRev, 2)],
-                            'services'      => ['count' => $servicesCount,      'revenue' => round($servicesRev, 2)],
-                            'devices'       => ['count' => $devicesCount,       'revenue' => round($devicesRev, 2)],
-                            'direct_sales'  => ['count' => $directSalesCount,   'revenue' => round($directSalesRev, 2)],
+                            'consultations'         => ['count' => $consultationsCount,       'revenue' => round($consultationsRev, 2)],
+                            'services'              => ['count' => $servicesCount,            'revenue' => round($servicesRev, 2)],
+                            'devices'               => ['count' => $devicesCount,             'revenue' => round($devicesRev, 2)],
+                            'direct_sales'          => ['count' => $directSalesCount,         'revenue' => round($directSalesRev, 2)],
+                            'packages'              => ['count' => $packagesCount,            'revenue' => round($packagesRev, 2)],
+                            'package_debt_payments' => ['count' => $packageDebtPaymentsCount, 'revenue' => round($packageDebtPaymentsRev, 2)],
                         ],
                         'collection_breakdown'     => [
                             'cash'                  => round($cashInflows, 2),

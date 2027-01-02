@@ -8,6 +8,7 @@ use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Modules\Reception\Filters\PatientPackage\PatientPackageFilter;
 use Modules\Reception\Http\Requests\PatientPackage\ConsumePackageRequest;
+use Modules\Reception\Http\Requests\PatientPackage\ImportLegacyPackageRequest;
 use Modules\Reception\Http\Requests\PatientPackage\PayPackageDebtRequest;
 use Modules\Reception\Http\Requests\PatientPackage\SubscribePackageRequest;
 use Modules\Reception\Services\PatientPackage\PatientPackageService;
@@ -26,7 +27,7 @@ class PatientPackageController extends Controller implements HasMiddleware
         return [
             new Middleware('permission:read patient_packages', only: ['index', 'patientActivePackages']),
             new Middleware('permission:show patient_packages', only: ['show']),
-            new Middleware('permission:create patient_packages', only: ['subscribe']),
+            new Middleware('permission:create patient_packages', only: ['subscribe', 'importLegacy']),
             new Middleware('permission:update patient_packages', only: ['consume', 'payDebt']),
         ];
     }
@@ -44,6 +45,11 @@ class PatientPackageController extends Controller implements HasMiddleware
     public function subscribe(SubscribePackageRequest $request)
     {
         return $this->patientPackageService->subscribe($request);
+    }
+
+    public function importLegacy(ImportLegacyPackageRequest $request)
+    {
+        return $this->patientPackageService->importLegacy($request);
     }
 
     public function consume(ConsumePackageRequest $request)

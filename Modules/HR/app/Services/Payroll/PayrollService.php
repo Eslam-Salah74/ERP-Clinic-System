@@ -343,7 +343,7 @@ class PayrollService
             $doctorInvoices = Invoice::with(['items.service', 'patient'])
                 ->where('doctor_id', $userId)
                 ->whereBetween('created_at', [$effectiveStart, $effectiveEnd])
-                ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)
+                ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value])
                 ->get();
 
             $serviceCommissionItems = [];
@@ -353,12 +353,19 @@ class PayrollService
             $isPermanentTargetAchieved = (bool) ($user->achieved_target ?? false);
 
             foreach ($doctorInvoices as $inv) {
-                $clinicRevenueGenerated += (float) $inv->grand_total;
+                $clinicRevenueGenerated += max(0, (float) $inv->grand_total - (float) ($inv->refunded_amount ?? 0));
 
                 foreach ($inv->items as $item) {
                     if (in_array($item->item_type, ['service', 'package_consumption']) && $item->service) {
                         $service = $item->service;
-                        $quantity = (float) $item->quantity;
+                        $rawQuantity = (float) $item->quantity;
+                        $quantity = max(0, $rawQuantity - (float) ($item->returned_qty ?? 0));
+                        if ($quantity <= 0) {
+                            continue;
+                        }
+                        $netItemTotal = $rawQuantity > 0
+                            ? round(((float) $item->total_price / $rawQuantity) * $quantity, 2)
+                            : 0;
 
                         // البحث عن الخدمة في قائمة خدمات عقد الطبيب
                         $specificComm = $contract?->serviceCommissions?->firstWhere('service_id', $service->id);
@@ -379,7 +386,7 @@ class PayrollService
                                     'invoice_id' => $inv->id,
                                     'invoice_number' => $inv->invoice_number,
                                     'patient_name' => $inv->patient?->name,
-                                    'patient_price' => (float) $item->total_price,
+                                    'patient_price' => $netItemTotal,
                                     'quantity' => $quantity,
                                     'date' => $inv->created_at?->format('Y-m-d H:i'),
                                 ];
@@ -396,7 +403,7 @@ class PayrollService
                                         'service_name' => $service->name,
                                         'invoice_number' => $inv->invoice_number,
                                         'quantity' => $quantity,
-                                        'patient_total_price' => (float) $item->total_price,
+                                        'patient_total_price' => $netItemTotal,
                                         'is_uncontracted' => true,
                                         'note' => 'الخدمة غير مدرجة بعقد الطبيب وعمولتها 0 ج وتستوجب مراجعة الإدارة',
                                     ],
@@ -413,8 +420,8 @@ class PayrollService
                         $calcDescription = '';
 
                         if ($isGeneralOtherService) {
-                            // خدمة عامة غير مدرجة بالقائمة المخصصة: تحسب النسبة من إجمالي سعر البند بالفاتورة (item->total_price)
-                            $itemBaseTotal = (float) $item->total_price;
+                            // خدمة عامة غير مدرجة بالقائمة المخصصة: تحسب النسبة من إجمالي سعر البند بالفاتورة (بعد خصم المرتجع)
+                            $itemBaseTotal = $netItemTotal;
                             $doctorBasePrice = $quantity > 0 ? round($itemBaseTotal / $quantity, 2) : $itemBaseTotal;
                             $isLaser = false;
                             $basePct = (float) ($contract?->other_service_commission_percentage ?? $contract?->default_service_commission_value ?? 0);
@@ -436,8 +443,8 @@ class PayrollService
                                 $itemBaseTotal = round($doctorBasePrice * $quantity, 2);
                                 $priceDesc = "على سعر الأساس ({$doctorBasePrice} ج)";
                             } else {
-                                // إذا لم يحدد سعر أساس خاص بالخدمة في العقد، يعتمد إجمالي ما دفعه المريض في الفاتورة للبند
-                                $itemBaseTotal = (float) $item->total_price;
+                                // إذا لم يحدد سعر أساس خاص بالخدمة في العقد، يعتمد صافي ما دفعه المريض في الفاتورة للبند
+                                $itemBaseTotal = $netItemTotal;
                                 $doctorBasePrice = $quantity > 0 ? round($itemBaseTotal / $quantity, 2) : $itemBaseTotal;
                                 $priceDesc = "من إجمالي الفاتورة ({$itemBaseTotal} ج)";
                             }
@@ -593,7 +600,14 @@ class PayrollService
                             foreach ($inv->items as $item) {
                                 if (in_array($item->item_type, ['service', 'package_consumption']) && $item->service) {
                                     $service = $item->service;
-                                    $quantity = (float) $item->quantity;
+                                    $rawQuantity = (float) $item->quantity;
+                                    $quantity = max(0, $rawQuantity - (float) ($item->returned_qty ?? 0));
+                                    if ($quantity <= 0) {
+                                        continue;
+                                    }
+                                    $netItemTotal = $rawQuantity > 0
+                                        ? round(((float) $item->total_price / $rawQuantity) * $quantity, 2)
+                                        : 0;
                                     $specificComm = $contract->serviceCommissions?->firstWhere('service_id', $service->id);
 
                                     $isGeneralOtherService = false;
@@ -618,7 +632,7 @@ class PayrollService
                                                     'service_name' => $service->name,
                                                     'invoice_number' => $inv->invoice_number,
                                                     'quantity' => $quantity,
-                                                    'patient_total_price' => (float) $item->total_price,
+                                                    'patient_total_price' => $netItemTotal,
                                                     'is_uncontracted' => true,
                                                     'note' => 'الخدمة غير مدرجة بعقد الطبيب وعمولتها 0 ج وتستوجب مراجعة الإدارة',
                                                 ],
@@ -630,8 +644,8 @@ class PayrollService
                                     }
 
                                     if ($isGeneralOtherService) {
-                                        // خدمة عامة غير مدرجة بالقائمة المخصصة: تحسب النسبة من إجمالي سعر البند بالفاتورة (item->total_price)
-                                        $itemBaseTotal = (float) $item->total_price;
+                                        // خدمة عامة غير مدرجة بالقائمة المخصصة: تحسب النسبة من صافي سعر البند بالفاتورة
+                                        $itemBaseTotal = $netItemTotal;
                                         $doctorBasePrice = $quantity > 0 ? round($itemBaseTotal / $quantity, 2) : $itemBaseTotal;
                                         $isLaser = false;
                                         $priceDesc = "من إجمالي الفاتورة ({$itemBaseTotal} ج)";
@@ -646,8 +660,8 @@ class PayrollService
                                             $itemBaseTotal = round($doctorBasePrice * $quantity, 2);
                                             $priceDesc = "على سعر الأساس ({$doctorBasePrice} ج)";
                                         } else {
-                                            // إذا لم يحدد سعر أساس خاص بالخدمة في العقد، يعتمد إجمالي ما دفعه المريض في الفاتورة للبند
-                                            $itemBaseTotal = (float) $item->total_price;
+                                            // إذا لم يحدد سعر أساس خاص بالخدمة في العقد، يعتمد صافي ما دفعه المريض في الفاتورة للبند
+                                            $itemBaseTotal = $netItemTotal;
                                             $doctorBasePrice = $quantity > 0 ? round($itemBaseTotal / $quantity, 2) : $itemBaseTotal;
                                             $priceDesc = "من إجمالي الفاتورة ({$itemBaseTotal} ج)";
                                         }
@@ -682,7 +696,7 @@ class PayrollService
                                         // تتبع كسر التارجت
                                         if ($benchmarkType === TargetTypeEnum::CLINIC_REVENUE) {
                                             $prevBenchmark = $accumulatedBenchmark;
-                                            $accumulatedBenchmark += (float) $item->total_price;
+                                            $accumulatedBenchmark += $netItemTotal;
 
                                             if ($prevBenchmark >= $targetThreshold) {
                                                 // البند تم بالكامل بعد كسر التارجت
@@ -690,7 +704,7 @@ class PayrollService
                                                 $calcDescription = "نسبة ترقية بعد التارجت ({$elevatedPct}%) لخدمة {$service->name} {$priceDesc}";
                                             } elseif ($accumulatedBenchmark > $targetThreshold) {
                                                 // الفاتورة التي كُسر فيها التارجت (مجزأة)
-                                                $itemPrice = max(0.01, (float) $item->total_price);
+                                                $itemPrice = max(0.01, $netItemTotal);
                                                 $beforeRatio = min(1, max(0, ($targetThreshold - $prevBenchmark) / $itemPrice));
                                                 $afterRatio = 1 - $beforeRatio;
 
@@ -798,12 +812,17 @@ class PayrollService
                     $nurseDeviceInvoices = Invoice::with(['items.service', 'doctor.activeContract.serviceCommissions'])
                         ->where('nurse_id', $userId)
                         ->whereBetween('created_at', [$effectiveStart, $effectiveEnd])
-                        ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)
+                        ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value])
                         ->get();
 
                     foreach ($nurseDeviceInvoices as $inv) {
                         foreach ($inv->items as $item) {
                             if (in_array($item->item_type, ['service', 'package_consumption'])) {
+                                $netQty = max(0, (int) $item->quantity - (int) ($item->returned_qty ?? 0));
+                                if ($netQty <= 0) {
+                                    continue;
+                                }
+
                                 $service = $item->service;
                                 if (!$service && $item->service_id) {
                                     $service = Service::find($item->service_id);
@@ -834,7 +853,7 @@ class PayrollService
                                 }
 
                                 if ($isDeviceOrLaser) {
-                                    $deviceSessionsCount += (int) $item->quantity;
+                                    $deviceSessionsCount += $netQty;
                                 }
                             }
                         }
@@ -856,7 +875,7 @@ class PayrollService
                     // جلب جميع مبيعات المنتجات في المركز خلال الفترة الفعلية للموظف
                     $productInvoices = Invoice::with('items')
                         ->whereBetween('created_at', [$effectiveStart, $effectiveEnd])
-                        ->where('status', '!=', InvoiceStatusEnum::CANCELLED->value)
+                        ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value])
                         ->get();
 
                     $productSalesTotal = 0;
@@ -865,8 +884,16 @@ class PayrollService
                     foreach ($productInvoices as $inv) {
                         foreach ($inv->items as $item) {
                             if ($item->item_type === 'product') {
-                                $productSalesTotal += (float) $item->total_price;
-                                $productItemsCount += (int) $item->quantity;
+                                $rawQty = (int) $item->quantity;
+                                $netQty = max(0, $rawQty - (int) ($item->returned_qty ?? 0));
+                                if ($netQty <= 0) {
+                                    continue;
+                                }
+                                $netTotal = $rawQty > 0
+                                    ? round(((float) $item->total_price / $rawQty) * $netQty, 2)
+                                    : 0;
+                                $productSalesTotal += $netTotal;
+                                $productItemsCount += $netQty;
                             }
                         }
                     }
@@ -908,8 +935,14 @@ class PayrollService
                                 $query->whereHas('service', fn($q) => $q->where('department_id', $deptId))
                                       ->orWhereHas('package', fn($q) => $q->where('department_id', $deptId));
                             })
-                            ->whereHas('invoice', fn($q) => $q->whereBetween('created_at', [$effectiveStart, $effectiveEnd])->where('status', '!=', InvoiceStatusEnum::CANCELLED->value))
-                            ->sum('total_price');
+                            ->whereHas('invoice', fn($q) => $q->whereBetween('created_at', [$effectiveStart, $effectiveEnd])
+                                ->whereNotIn('status', [InvoiceStatusEnum::CANCELLED->value, InvoiceStatusEnum::REFUNDED->value]))
+                            ->get()
+                            ->sum(function ($item) {
+                                $qty = (float) $item->quantity;
+                                $netQty = max(0, $qty - (float) ($item->returned_qty ?? 0));
+                                return $qty > 0 ? round(((float) $item->total_price / $qty) * $netQty, 2) : 0;
+                            });
 
                         if ($deptRevenue > 0) {
                             $deptComm = round($deptRevenue * ($deptPct / 100), 2);
