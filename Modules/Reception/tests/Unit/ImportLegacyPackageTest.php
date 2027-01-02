@@ -90,11 +90,15 @@ class ImportLegacyPackageTest extends TestCase
             'total_price' => 4000,
             'paid_amount' => 2000,
             'consumed_quantity' => 5,
+            'remaining_quantity' => 3,
             'start_date' => '2026-11-01',
         ]));
 
         $this->assertEquals(201, $res->getStatusCode());
         $data = $res->getData(true)['data'];
+        $this->assertEquals(8.0, $data['total_quantity']);
+        $this->assertEquals(5.0, $data['consumed_quantity']);
+        $this->assertEquals(3.0, $data['remaining_quantity']);
 
         // لا توجد فواتير أو حركات خزنة أو استهلاكات قديمة
         $this->assertEquals($invoicesBefore, Invoice::count());

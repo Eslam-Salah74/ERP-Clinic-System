@@ -21,11 +21,13 @@ class ImportLegacyPackageRequest extends FormRequest
             'start_date' => ['nullable', 'date'],
             'expires_at' => ['nullable', 'date'],
             'consumed_quantity' => ['nullable', 'numeric', 'min:0'],
+            'remaining_quantity' => ['nullable', 'numeric', 'min:0'],
             'balances' => ['nullable', 'array'],
             'balances.*.package_item_id' => ['nullable', 'integer'],
             'balances.*.service_id' => ['nullable', 'integer'],
             'balances.*.product_id' => ['nullable', 'integer'],
-            'balances.*.consumed_quantity' => ['required_with:balances', 'numeric', 'min:0'],
+            'balances.*.consumed_quantity' => ['nullable', 'numeric', 'min:0'],
+            'balances.*.remaining_quantity' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string'],
         ];
     }

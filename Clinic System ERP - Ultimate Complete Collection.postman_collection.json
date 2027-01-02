@@ -2409,7 +2409,7 @@
                                 ],
                                 "body": {
                                     "mode": "raw",
-                                    "raw": "{\n    \"patient_id\": 1,\n    \"package_id\": 1,\n    \"total_price\": 4000,\n    \"paid_amount\": 2000,\n    \"consumed_quantity\": 5,\n    \"start_date\": \"2026-11-01\",\n    \"expires_at\": \"2027-05-01\",\n    \"notes\": \"رصيد افتتاحي لباقة قديمة من قبل تشغيل السيستم\"\n}",
+                                    "raw": "{\n    \"patient_id\": 1,\n    \"package_id\": 1,\n    \"total_price\": 4000,\n    \"paid_amount\": 2000,\n    \"consumed_quantity\": 5,\n    \"remaining_quantity\": 3,\n    \"start_date\": \"2026-11-01\",\n    \"expires_at\": \"2027-05-01\",\n    \"notes\": \"رصيد افتتاحي لباقة قديمة من قبل تشغيل السيستم\"\n}",
                                     "options": {
                                         "raw": {
                                             "language": "json"

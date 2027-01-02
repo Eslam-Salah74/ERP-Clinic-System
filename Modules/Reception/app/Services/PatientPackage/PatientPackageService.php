@@ -173,7 +173,8 @@ class PatientPackageService
             : ($package->validity_days ? $startDate->copy()->addDays((int) $package->validity_days) : null);
 
         $balanceOverrides = collect($validated['balances'] ?? []);
-        $defaultConsumed = isset($validated['consumed_quantity']) ? (float) $validated['consumed_quantity'] : 0.0;
+        $defaultConsumed = isset($validated['consumed_quantity']) ? (float) $validated['consumed_quantity'] : null;
+        $defaultRemaining = isset($validated['remaining_quantity']) ? (float) $validated['remaining_quantity'] : null;
 
         try {
             $patientPackage = DB::transaction(function () use (
@@ -185,7 +186,8 @@ class PatientPackageService
                 $startDate,
                 $expiresAt,
                 $balanceOverrides,
-                $defaultConsumed
+                $defaultConsumed,
+                $defaultRemaining
             ) {
                 $patientPackage = PatientPackage::create([
                     'patient_id' => $validated['patient_id'],
@@ -205,7 +207,8 @@ class PatientPackageService
 
                 foreach ($package->items as $pItem) {
                     $totalQty = (float) $pItem->quantity;
-                    $consumedQty = $package->items->count() === 1 ? $defaultConsumed : 0.0;
+                    $itemConsumed = ($package->items->count() === 1) ? $defaultConsumed : null;
+                    $itemRemaining = ($package->items->count() === 1) ? $defaultRemaining : null;
 
                     if ($balanceOverrides->isNotEmpty()) {
                         $override = $balanceOverrides->first(function ($b) use ($pItem) {
@@ -222,15 +225,31 @@ class PatientPackageService
                         });
 
                         if ($override !== null) {
-                            $consumedQty = (float) ($override['consumed_quantity'] ?? 0);
+                            $itemConsumed = isset($override['consumed_quantity']) ? (float) $override['consumed_quantity'] : null;
+                            $itemRemaining = isset($override['remaining_quantity']) ? (float) $override['remaining_quantity'] : null;
                         }
                     }
 
-                    if ($consumedQty > $totalQty) {
-                        throw new \Exception("الكمية المستهلكة مسبقاً ({$consumedQty}) أكبر من إجمالي كمية البند ({$totalQty}).");
+                    if ($itemConsumed !== null && $itemRemaining !== null) {
+                        if (($itemConsumed + $itemRemaining) > $totalQty) {
+                            throw new \Exception("مجموع الجلسات المستهلكة ({$itemConsumed}) والمتبقية ({$itemRemaining}) أكبر من إجمالي الباقة ({$totalQty}).");
+                        }
+                        $consumedQty = $itemConsumed;
+                        $remainingQty = $itemRemaining;
+                    } elseif ($itemRemaining !== null) {
+                        if ($itemRemaining > $totalQty) {
+                            throw new \Exception("الكمية المتبقية ({$itemRemaining}) أكبر من إجمالي كمية البند ({$totalQty}).");
+                        }
+                        $remainingQty = $itemRemaining;
+                        $consumedQty = max(0, round($totalQty - $remainingQty, 2));
+                    } else {
+                        $consumedQty = $itemConsumed ?? 0.0;
+                        if ($consumedQty > $totalQty) {
+                            throw new \Exception("الكمية المستهلكة مسبقاً ({$consumedQty}) أكبر من إجمالي كمية البند ({$totalQty}).");
+                        }
+                        $remainingQty = max(0, round($totalQty - $consumedQty, 2));
                     }
 
-                    $remainingQty = max(0, round($totalQty - $consumedQty, 2));
                     $totalRemainingAll += $remainingQty;
 
                     PatientPackageBalance::create([
